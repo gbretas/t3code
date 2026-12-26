@@ -436,6 +436,31 @@ describe("DesktopUpdates", () => {
       }),
   );
 
+  it.effect("can check again after a finished download it cannot read", () => {
+    const harness = makeHarness({
+      // As from a feed whose YAML date is unquoted, and so not a string.
+      downloadUpdate: Effect.sync(() =>
+        harness.emit("update-downloaded", { version: "1.2.4", releaseDate: 0 }),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.download;
+        yield* flushCallbacks;
+
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.isTrue(state.canRetry);
+        assert.isTrue((yield* updates.check("manual")).checked);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("preserves a queued installer after a background updater error", () => {
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-not-available")),
