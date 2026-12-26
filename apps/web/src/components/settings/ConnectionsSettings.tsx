@@ -12,6 +12,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -20,7 +21,6 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-  type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contracts/ipc";
@@ -137,6 +137,7 @@ import {
 } from "../ServerUpdateAction";
 import {
   AdvertisedEndpointListRow,
+  type CreatedPairingLink,
   CreatePairingLink,
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
@@ -386,10 +387,18 @@ function ConnectionsSettingsContent({
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
-  const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
+  const [newestPairingLink, setNewestPairingLink] =
+    useState<PairingLinkSharing["newestLink"]>(null);
+  const handlePairingLinkCreated = (created: CreatedPairingLink, watched: boolean) => {
     setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
-    if (watched) setNewestPairingLinkId(created.id);
+    if (!watched) return;
+    setNewestPairingLink({
+      id: created.id,
+      scopes: created.scopes,
+      ...(created.label === undefined ? {} : { label: created.label }),
+      createdAt: new Date().toISOString(),
+      expiresAt: DateTime.formatIso(created.expiresAt),
+    });
   };
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
@@ -1138,7 +1147,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null,
             sharing: {
-              newestLinkId: newestPairingLinkId,
+              newestLink: newestPairingLink,
               credentials: createdPairingCredentials,
               servedByEnvironment: isPrimaryAccess,
               endpointUrl: desktopServerExposureState?.endpointUrl,

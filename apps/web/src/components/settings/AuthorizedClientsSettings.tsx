@@ -133,7 +133,7 @@ function endpointRowClassName(isAvailable: boolean) {
 
 type PairingLinkListRowProps = {
   environmentId: EnvironmentId | null;
-  pairingLink: AccessPairingLink;
+  pairingLink: Omit<AccessPairingLink, "subject">;
   /** The environment isn't answering, so the link may have ended since it was listed. */
   mayBeUsed?: boolean;
   credential: string | undefined;
@@ -500,12 +500,17 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
+/** The new link's code and what it grants, which an environment may not list for this client. */
+export type CreatedPairingLink = AuthPairingCredentialResult & {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+};
+
 type CreatePairingLinkProps = {
   /** Opens the dialog for a new pairing link right away. */
   readonly initiallyOpen?: boolean;
   environmentId: EnvironmentId;
   /** `watched`: the dialog that made it stayed open, so nothing else is on screen by now. */
-  onPairingLinkCreated: (result: AuthPairingCredentialResult, watched: boolean) => void;
+  onPairingLinkCreated: (created: CreatedPairingLink, watched: boolean) => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
 };
 
@@ -559,7 +564,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
-      onPairingLinkCreated(result.value, watched);
+      onPairingLinkCreated({ ...result.value, scopes: selectedScopes }, watched);
       if (watched) handlePairingDialogOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

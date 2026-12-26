@@ -15,6 +15,7 @@ import {
   deviceRevocationCopy,
   emptyAccessNote,
   hiddenAccessNote,
+  linkRowKey,
   offlineAccessNote,
   openLinkLeft,
   otherClientsRevocationCopy,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  type AccessPairingLink,
   isConnectClientSession,
   revokesConnectDevices,
 } from "@t3tools/client-runtime/environment-access";
@@ -146,14 +148,28 @@ export function AccessClientsSettings(props: {
   const access = useAccessClients(props.environmentId);
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  // A link opens for sharing as soon as the environment lists it.
+  // A link opens for sharing as soon as the environment lists it, or right away where this client
+  // may create links but not list them.
   const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
-  const newestLinkId = props.sharing?.newestLinkId ?? null;
-  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
-  if (newest !== undefined && newestLinkId !== sharedLinkId) {
-    setSharedLinkId(newestLinkId);
-    setOpenKey(newest.key);
+  const newestLink = props.sharing?.newestLink ?? null;
+  const listed = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLink?.id);
+  const unlistedOn = environments.find(
+    ({ environmentId, read }) => environmentId === props.environmentId && read === "denied",
+  );
+  const newestKey =
+    listed?.key ??
+    (newestLink !== null && unlistedOn !== undefined
+      ? linkRowKey(unlistedOn.environmentId, newestLink.id)
+      : null);
+  if (newestLink !== null && newestKey !== null && newestLink.id !== sharedLinkId) {
+    setSharedLinkId(newestLink.id);
+    setOpenKey(newestKey);
   }
+  const showsUnlisted =
+    newestLink !== null &&
+    unlistedOn !== undefined &&
+    openKey === newestKey &&
+    Date.parse(newestLink.expiresAt) > toServerClock(unlistedOn.environmentId, access.nowMs);
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
   const revocable = otherClientsTargets(environments, access.deviceKey);
@@ -272,7 +288,15 @@ export function AccessClientsSettings(props: {
       <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
         <DialogPopup>
-          {openKey === null ? null : (
+          {openKey === null ? null : showsUnlisted ? (
+            <LinkDetails
+              key={openKey}
+              link={newestLink}
+              environment={unlistedOn}
+              sharing={props.sharing}
+              onRevoked={() => setOpenKey(null)}
+            />
+          ) : (
             <ClientDetails
               key={openKey}
               clientKey={openKey}
@@ -487,7 +511,7 @@ function LinkTimeLeft(props: {
 }
 
 export interface PairingLinkSharing {
-  readonly newestLinkId: string | null;
+  readonly newestLink: Omit<AccessPairingLink, "subject"> | null;
   /** The codes of links created on this page, which the server never shows again. */
   readonly credentials: ReadonlyMap<string, string>;
   /** Whether this page is served by the environment the links pair with. */
@@ -500,16 +524,17 @@ export interface PairingLinkSharing {
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 function LinkDetails(props: {
-  readonly row: AccessClientRow;
+  readonly link: Omit<AccessPairingLink, "subject">;
+  readonly environment: AccessEnvironment;
   readonly sharing: PairingLinkSharing | undefined;
+  /** For a link no list drops once it is revoked. */
+  readonly onRevoked?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const broadcasting = useBroadcastModeEnabled();
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const { row, sharing } = props;
-  const environment = row.places[0]?.environment;
-  if (row.link === null || environment === undefined) return null;
+  const { link, environment, sharing } = props;
   const { environmentId, label, canWrite } = environment;
   const revoke = async (id: string) => {
     if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
@@ -521,6 +546,7 @@ function LinkDetails(props: {
       { reportFailure: false },
     );
     setRevokingId(null);
+    if (result._tag === "Success") props.onRevoked?.();
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
@@ -542,10 +568,10 @@ function LinkDetails(props: {
         <SettingsGroup>
           <PairingLinkListRow
             environmentId={environmentId}
-            pairingLink={row.link}
+            pairingLink={link}
             mayBeUsed={environment.read !== "ready"}
-            credential={sharing?.credentials.get(row.link.id)}
-            defaultShareOpen={sharing?.newestLinkId === row.link.id}
+            credential={sharing?.credentials.get(link.id)}
+            defaultShareOpen={sharing?.newestLink?.id === link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
@@ -612,7 +638,12 @@ function ClientDetails(props: {
     );
   }
 
-  if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
+  if (row.kind === "link") {
+    const environment = row.places[0]?.environment;
+    return row.link === null || environment === undefined ? null : (
+      <LinkDetails link={row.link} environment={environment} sharing={props.sharing} />
+    );
+  }
 
   const signsBackIn = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
