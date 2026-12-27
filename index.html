@@ -1,0 +1,6 @@
+<!doctype html><input id=text><input id=password type=password><script>
+let log=[],el;for(const t of ['keydown','keypress','beforeinput','input','compositionstart','compositionupdate','compositionend'])
+document.addEventListener(t,e=>log.push(t+':'+(e.key??e.data)+(e.keyCode?'/'+e.keyCode:'')+(e.isComposing?'*':'')),true);
+function start(id){document.activeElement.blur();el=document.getElementById(id);el.value='';el.focus();log=[]}
+function end(){return{v:el.value,log:log.join(' ')}}
+</script>
