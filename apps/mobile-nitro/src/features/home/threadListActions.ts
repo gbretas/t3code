@@ -2,15 +2,25 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { inboxActiveOrder } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  getThreadListOrderedSection,
+  threadListInboxReturns,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  threadOrderAfterMove,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeSortKeys,
+  pinOrderKeyBetween,
+  planPinnedReorder,
+  sortActiveThreadsByOrderKey,
+} from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
@@ -750,11 +760,64 @@ export function acknowledgeWoke(thread: Thread, wokeAt: string) {
   );
 }
 
+function planGroupDrop(
+  thread: Thread,
+  targetId: string,
+  ordered: readonly Thread[],
+  shells: readonly Thread[],
+  section: "pinned" | "active",
+  inbox: boolean,
+) {
+  if (!thread.group) return null;
+  let members = ordered.filter((row) => row.group?.id === thread.group?.id);
+  const keys = new Map<string, string | null>();
+  for (const row of shells) {
+    keys.set(threadKey(row), (section === "active" ? row.activeOrderKey : row.pinOrderKey) ?? null);
+  }
+  if (section === "active") {
+    const order = inbox ? inboxActiveOrder<Thread>(threadListInboxReturns.returnedAt) : undefined;
+    for (const [row, key] of activeSortKeys(members, order, shells)) keys.set(threadKey(row), key);
+    // The Working shelf orders active groups by return time instead of creation time.
+    if (inbox) members = sortActiveThreadsByOrderKey(members, order, shells);
+  }
+  const ids = members.map(threadKey);
+  const movedId = threadKey(thread);
+  const direction: ThreadMoveDestination = {
+    targetId,
+    placement: ids.indexOf(movedId) < ids.indexOf(targetId) ? "after" : "before",
+  };
+  const next = threadOrderAfterMove(ids, movedId, direction);
+  if (!next) return null;
+
+  // The new first member inherits the group's place. Insert the other row between its new neighbors.
+  const first = ids[0]!;
+  const lead = next[0]!;
+  const anchor = keys.get(first);
+  const inherit = first !== lead && anchor != null;
+  if (inherit) keys.set(lead, anchor);
+  const assignments = planPinnedReorder({
+    orderedIds: next,
+    keysById: keys,
+    movedId: inherit && movedId === lead ? first : movedId,
+  });
+  return {
+    direction,
+    assignments:
+      inherit && !assignments.some(({ id }) => id === lead)
+        ? [...assignments, { id: lead, orderKey: anchor }]
+        : assignments,
+  };
+}
+
 /**
  * Moves a thread within its section or across sections (pin, unpin, wake, unsettle, settle),
  * planned against the whole section. Keeps the row in place while commands are in flight.
  */
-export async function moveThread(input: Thread, direction: ThreadMoveDestination) {
+export async function moveThread(
+  input: Thread,
+  request: ThreadMoveDestination | { readonly groupTargetId: string },
+) {
+  const groupDrop = typeof request === "object" && "groupTargetId" in request;
   const thread = liveThread(input);
   const title = m(msg("Could not move thread"));
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
@@ -766,8 +829,8 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
   if (holding.has(thread.environmentId)) return false;
   const section =
-    typeof direction === "object" && direction.section !== undefined
-      ? direction.section
+    !groupDrop && typeof request === "object" && request.section !== undefined
+      ? request.section
       : thread.pinnedAt != null
         ? "pinned"
         : "active";
@@ -779,7 +842,12 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     return settled;
   }
   const prefs = readPreferences();
-  if (section === "active" && (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)) {
+  if (section === "active" && groupDrop && prefs.boringSidebarEnabled) return false;
+  if (
+    section === "active" &&
+    !groupDrop &&
+    (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)
+  ) {
     if (!configLoaded(thread)) return false;
     const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
     if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
@@ -813,15 +881,28 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     section,
     now: nowIso,
   });
-  const assignments = createThreadMovePlanner({
-    allThreads: shells,
-    ordered,
-    section,
-    reorderableEnvironmentIds: new Set(
-      [...loaded].filter((id) => connected.has(id) && !holding.has(id)),
-    ),
-  })(threadKey(thread), direction);
-  if (assignments === null) return false;
+  const writable = new Set([...loaded].filter((id) => connected.has(id) && !holding.has(id)));
+  const plan = groupDrop
+    ? planGroupDrop(
+        thread,
+        request.groupTargetId,
+        ordered,
+        shells,
+        section,
+        prefs.workingShelfEnabled,
+      )
+    : {
+        direction: request,
+        assignments: createThreadMovePlanner({
+          allThreads: shells,
+          ordered,
+          section,
+          reorderableEnvironmentIds: writable,
+        })(threadKey(thread), request),
+      };
+  if (!plan) return false;
+  const { direction, assignments } = plan;
+  if (!assignments?.length) return false;
   const lifecycle = threadDropLifecycle(thread, section, nowIso);
   const crossSection = !ordered.some(
     (row) => row.id === thread.id && row.environmentId === thread.environmentId,
@@ -829,7 +910,8 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shellByKey = new Map(shells.map((shell) => [threadKey(shell), shell]));
   for (const assignment of assignments) {
     const target = shellByKey.get(assignment.id);
-    if (target !== undefined && !checkPermission(target, title)) return false;
+    if (!target || !writable.has(target.environmentId) || !checkPermission(target, title))
+      return false;
   }
   impactHaptic();
   appAtomRegistry.set(threadDropBusyAtom, true);

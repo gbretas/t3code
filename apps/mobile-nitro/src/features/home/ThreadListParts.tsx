@@ -351,7 +351,7 @@ export function ThreadGroupHeader(props: {
       <ContextMenu
         items={contextMenuItems}
         onSelect={handleMenuAction}
-        moveDestination={Platform.OS === "ios" ? heading.group.id : undefined}
+        moveDestination={Platform.OS === "ios" ? `group:${heading.group.id}` : undefined}
         layout={GROUP_TITLE_LAYOUT}
       >
         <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>

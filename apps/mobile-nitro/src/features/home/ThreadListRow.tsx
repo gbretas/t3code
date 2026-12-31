@@ -1344,6 +1344,23 @@ function ThreadListRowView(props: ThreadRowData) {
     if (group) joinThreadGroup(thread, group);
   };
 
+  const dropOnGroup = (destination: string) => {
+    if (destination.startsWith("group:")) {
+      joinGroup(destination.slice("group:".length));
+      return;
+    }
+    const groupTargetId = destination.slice("thread:".length);
+    const target = appAtomRegistry
+      .get(environmentThreadShells.threadShellsAtom)
+      .find((row) => `${row.environmentId}:${row.id}` === groupTargetId);
+    if (!target?.group) return;
+    if (target.group.id === thread.group?.id) {
+      void Actions.moveThread(thread, { groupTargetId });
+    } else {
+      joinGroup(target.group.id);
+    }
+  };
+
   const handleAction = (
     id: string,
     displayedPresets: RowSnoozePresets,
@@ -1951,8 +1968,8 @@ function ThreadListRowView(props: ThreadRowData) {
       <ContextMenu
         items={menuItems}
         onSelect={(id) => void handleAction(id, shownPresets("menu"))}
-        moveDestination={Platform.OS === "ios" && grouped ? thread.group?.id : undefined}
-        onMove={canOperate && context.canDragToGroup ? joinGroup : undefined}
+        moveDestination={Platform.OS === "ios" && grouped ? `thread:${rowKey}` : undefined}
+        onMove={canOperate && context.canDragToGroup ? dropOnGroup : undefined}
       >
         {row}
       </ContextMenu>
