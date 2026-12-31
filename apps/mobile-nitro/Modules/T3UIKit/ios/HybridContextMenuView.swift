@@ -18,6 +18,14 @@ final class HybridContextMenuView: HybridContextMenuViewSpec {
     didSet { view.menuTitle = menuTitle }
   }
 
+  var moveDestination = "" {
+    didSet { view.moveDestination = moveDestination }
+  }
+
+  func setOnMove(listener: (any Callback<(String), Void>)?) throws {
+    view.onMove = listener
+  }
+
   func setItemProvider(provider: (any Callback<(), [MenuItem]>)?) throws {
     view.itemProvider = provider
   }
@@ -37,6 +45,32 @@ final class ContextMenuHostView: UIView, UIContextMenuInteractionDelegate {
   var itemProvider: (any Callback<(), [MenuItem]>)?
   var onSelect: (any Callback<(String), Void>)?
   private var interaction: UIContextMenuInteraction?
+  private lazy var drag = UIDragInteraction(delegate: self)
+  private lazy var drop = UIDropInteraction(delegate: self)
+  private lazy var highlight = CALayer()
+
+  var onMove: (any Callback<(String), Void>)? {
+    didSet {
+      if onMove != nil && oldValue == nil {
+        drag.isEnabled = true
+        addInteraction(drag)
+      } else if onMove == nil && oldValue != nil {
+        removeInteraction(drag)
+      }
+    }
+  }
+
+  var moveDestination = "" {
+    didSet {
+      guard moveDestination != oldValue else { return }
+      highlight.removeFromSuperlayer()
+      if moveDestination.isEmpty {
+        removeInteraction(drop)
+      } else if oldValue.isEmpty {
+        addInteraction(drop)
+      }
+    }
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -83,6 +117,63 @@ final class ContextMenuHostView: UIView, UIContextMenuInteractionDelegate {
     let parameters = UIPreviewParameters()
     parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: 16)
     return UITargetedPreview(view: self, parameters: parameters)
+  }
+}
+
+extension ContextMenuHostView: UIDragInteractionDelegate, UIDropInteractionDelegate {
+  // Keep the source callback with the drag, even if scrolling recycles the original row.
+  private struct Move {
+    let source: String
+    let perform: any Callback<(String), Void>
+  }
+
+  func dragInteraction(
+    _ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession
+  ) -> [UIDragItem] {
+    guard let onMove else { return [] }
+    let item = UIDragItem(itemProvider: NSItemProvider())
+    item.localObject = Move(source: moveDestination, perform: onMove)
+    return [item]
+  }
+
+  func dragInteraction(
+    _ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession
+  ) -> Bool { true }
+
+  func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+    guard let move = session.items.first?.localObject as? Move else { return false }
+    return !moveDestination.isEmpty && move.source != moveDestination
+  }
+
+  func dropInteraction(
+    _ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession
+  ) -> UIDropProposal {
+    guard dropInteraction(interaction, canHandle: session) else {
+      highlight.removeFromSuperlayer()
+      return UIDropProposal(operation: .cancel)
+    }
+    if highlight.superlayer == nil {
+      highlight.frame = bounds
+      highlight.cornerRadius = 12
+      highlight.backgroundColor = tintColor.withAlphaComponent(0.18).cgColor
+      layer.addSublayer(highlight)
+    }
+    return UIDropProposal(operation: .move)
+  }
+
+  func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) {
+    highlight.removeFromSuperlayer()
+  }
+
+  func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
+    highlight.removeFromSuperlayer()
+  }
+
+  func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+    guard dropInteraction(interaction, canHandle: session),
+      let move = session.items.first?.localObject as? Move
+    else { return }
+    move.perform.callAndForget(moveDestination)
   }
 }
 

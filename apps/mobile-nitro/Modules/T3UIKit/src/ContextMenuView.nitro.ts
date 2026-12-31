@@ -30,6 +30,9 @@ export declare class ContextMenuView extends View {
   public constructor();
   items: MenuItem[];
   menuTitle: string;
+  /** iOS local drag. Non-empty destinations accept a move from another row. */
+  moveDestination: string;
+  setOnMove(listener: ((destination: string) => void) | undefined): void;
   setItemProvider(provider: (() => MenuItem[]) | undefined): void;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
 }

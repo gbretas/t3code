@@ -396,6 +396,7 @@ export interface ThreadRowContext {
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
+  readonly canDragToGroup: boolean;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
@@ -1336,6 +1337,13 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const outline = item.item.outline;
 
+  const joinGroup = (groupId: string) => {
+    const group = appAtomRegistry
+      .get(environmentThreadShells.listedThreadGroupsAtom)
+      .find((candidate) => candidate.id === groupId);
+    if (group) joinThreadGroup(thread, group);
+  };
+
   const handleAction = (
     id: string,
     displayedPresets: RowSnoozePresets,
@@ -1456,11 +1464,7 @@ function ThreadListRowView(props: ThreadRowData) {
         );
     }
     if (id.startsWith("group:join:")) {
-      const groupId = id.slice("group:join:".length);
-      const group = appAtomRegistry
-        .get(environmentThreadShells.listedThreadGroupsAtom)
-        .find((candidate) => candidate.id === groupId);
-      if (group) joinThreadGroup(thread, group);
+      joinGroup(id.slice("group:join:".length));
       return;
     }
     const selection = resolveThreadListSnoozeMenuSelection({
@@ -1944,7 +1948,12 @@ function ThreadListRowView(props: ThreadRowData) {
         return handleAction(id, shownPresets("swipe")) ?? Promise.resolve(false);
       }}
     >
-      <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id, shownPresets("menu"))}>
+      <ContextMenu
+        items={menuItems}
+        onSelect={(id) => void handleAction(id, shownPresets("menu"))}
+        moveDestination={Platform.OS === "ios" && grouped ? thread.group?.id : undefined}
+        onMove={canOperate && context.canDragToGroup ? joinGroup : undefined}
+      >
         {row}
       </ContextMenu>
     </SwipeActions>

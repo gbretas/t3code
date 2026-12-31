@@ -348,7 +348,12 @@ export function ThreadGroupHeader(props: {
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
-      <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
+      <ContextMenu
+        items={contextMenuItems}
+        onSelect={handleMenuAction}
+        moveDestination={Platform.OS === "ios" ? heading.group.id : undefined}
+        layout={GROUP_TITLE_LAYOUT}
+      >
         <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
           <View layout={GROUP_CHEVRON_LAYOUT}>

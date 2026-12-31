@@ -1287,6 +1287,10 @@ function ChatsContent() {
     [preferences.threadRowLayout],
   );
   const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
+  const hasGroupTarget = useMemo(
+    () => Platform.OS === "ios" && items.some((entry) => entry.type === "list-group"),
+    [items],
+  );
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1318,6 +1322,7 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
+        canDragToGroup: hasGroupTarget && threadGroupEnvironmentIds.has(environmentId),
         reorderSupported: pinned
           ? pinReorderEnvironmentIds.has(environmentId)
           : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
@@ -1347,6 +1352,8 @@ function ChatsContent() {
       resolveProviderInstance,
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
+      hasGroupTarget,
+      threadGroupEnvironmentIds,
       pinReorderEnvironmentIds,
       activeReorderDisabled,
       activeReorderEnvironmentIds,

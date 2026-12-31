@@ -23,6 +23,9 @@ private constructor(
 ) : HybridContextMenuViewSpec(), NativeView, ViewOperations by nativeState {
   override var items: Array<MenuItem> = emptyArray()
   override var menuTitle: String = ""
+  override var moveDestination: String = ""
+
+  override fun setOnMove(listener: Callback<(destination: String) -> Unit>?) = Unit
 
   private var itemProvider: Callback<() -> Array<MenuItem>>? = null
   private var onSelectListener: Callback<(id: String) -> Unit>? = null

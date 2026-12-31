@@ -5,6 +5,8 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 interface NativeProps extends SharedViewProps {
   items?: MenuItem[];
   menuTitle?: string;
+  moveDestination?: string | undefined;
+  onMove?: ((destination: string) => void) | undefined;
 }
 
 declare module "nitro-ui-renderer" {
@@ -17,6 +19,12 @@ const NativeContextMenu = registerView("ContextMenuView", () => new ContextMenuV
   ...viewPropsSetters,
   items: (view, value) => {
     view.items = value ?? [];
+  },
+  moveDestination: (view, value) => {
+    view.moveDestination = value ?? "";
+  },
+  onMove: (view, value) => {
+    view.setOnMove(value ?? undefined);
   },
   menuTitle: (view, value) => {
     view.menuTitle = value ?? "";
@@ -63,12 +71,13 @@ export function flattenMenu(entries: ReadonlyArray<MenuEntry>): MenuItem[] {
  * `shouldOpenOnLongPress` menus. Taps still reach the children.
  */
 export function ContextMenu(
-  props: Omit<SharedViewProps, "children"> & {
-    readonly items: ReadonlyArray<MenuEntry> | (() => ReadonlyArray<MenuEntry>);
-    readonly title?: string;
-    readonly onSelect: (id: string) => void;
-    readonly children?: ReactNode;
-  },
+  props: Omit<SharedViewProps, "children"> &
+    Pick<NativeProps, "moveDestination" | "onMove"> & {
+      readonly items: ReadonlyArray<MenuEntry> | (() => ReadonlyArray<MenuEntry>);
+      readonly title?: string;
+      readonly onSelect: (id: string) => void;
+      readonly children?: ReactNode;
+    },
 ) {
   const { items, title, onSelect, ...viewProps } = props;
   const handler = useRef(onSelect);
