@@ -53,6 +53,72 @@ function isAndroidLiveUpdateSettingsSupported(): boolean {
 
 /** Settings → Notifications: Device Notifications and iOS Live Activities / Android Live Updates. */
 export function NotificationsScreen() {
+  return t3Platform().getAppBuild().bundleId === "com.selecttech.nitrotrial" ? (
+    <SelectNotifications />
+  ) : (
+    <ConnectNotifications />
+  );
+}
+
+function SelectNotifications() {
+  const m = useMessages();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const pair = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    setCopied(false);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if ((await t3Platform().requestNotificationPermission()) !== "granted") {
+        await alertOpenSettings(
+          m(msg("Notifications disabled")),
+          m(msg("Allow notifications for T3 Nitro in Settings.")),
+        );
+        return;
+      }
+      const token = await Promise.race([
+        t3Platform().registerForPushNotifications(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error()), 15000);
+        }),
+      ]);
+      if (!/^[a-f0-9]{32,512}$/i.test(token)) throw new Error();
+      t3Platform().copyText(token);
+      setCopied(true);
+    } catch {
+      setProblem(m(msg("Could not get a device token from Apple. Try again.")));
+    } finally {
+      clearTimeout(timer);
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingsPage>
+      <GroupedSection title={m(msg("Mac Mini notifications"))}>
+        <ActionRow
+          icon="bell"
+          title={m(msg("Copy pairing code"))}
+          busyTitle={m(msg("Contacting Apple…"))}
+          busy={busy}
+          problem={problem}
+          onPress={() => void pair()}
+          line={
+            copied
+              ? m(msg("Copied. Paste into the private pairing field."))
+              : m(msg("Allow alerts and pair this iPhone with your Mac."))
+          }
+        />
+      </GroupedSection>
+      <Note>
+        {m(msg("Only pair with your own Mac. To silence notifications, use iOS Settings."))}
+      </Note>
+    </SettingsPage>
+  );
+}
+
+function ConnectNotifications() {
   const m = useMessages();
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);

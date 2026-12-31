@@ -181,7 +181,10 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
 
   const permission = await t3Platform().getNotificationPermission();
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
-  const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
+  const pushToken =
+    build.bundleId !== "com.selecttech.nitrotrial" && (permission === "granted" || isAndroid)
+      ? await readPushToken()
+      : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
   const environmentId = isAndroid ? null : appAtomRegistry.get(liveActivityEnvironmentAtom);
   const alertKinds = resolveThreadAlertKinds(readPreferences().notificationsOnlyWhenNeeded);
