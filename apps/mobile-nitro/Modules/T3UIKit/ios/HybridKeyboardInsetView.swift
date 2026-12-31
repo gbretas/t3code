@@ -10,6 +10,19 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
+  func appendChild(child: any HybridViewSpec) throws {
+    view.nitroChildren.add(child.view)
+    view.addSubview(child.view)
+    child.parentReference = self
+  }
+
+  func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
+    guard child !== beforeChild else { return }
+    view.nitroChildren.add(child.view)
+    view.insertSubview(child.view, belowSubview: beforeChild.view)
+    child.parentReference = self
+  }
+
   var anchorsToEnd: Bool = false {
     didSet { view.anchorsToEnd = anchorsToEnd }
   }
@@ -23,6 +36,8 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// keyboard's own animation block, and frame by frame during interactive dismissal, so whatever
 /// `layoutSubviews` changes moves with the keyboard.
 final class KeyboardInsetHostView: UIView {
+  // UIKit can add selection overlays above the editor. Only Nitro children ride the keyboard.
+  fileprivate let nitroChildren = NSHashTable<UIView>.weakObjects()
   private let tracker = UIView()
   private var appliedInset: CGFloat = 0
   private var appliedIndicatorInset: CGFloat = 0
@@ -112,7 +127,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = subviews.filter { nitroChildren.contains($0) }
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)

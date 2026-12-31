@@ -38,10 +38,6 @@ import {
   type ThreadListThreadRow,
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  threadGroupRowLayout,
-  type ThreadGroupRow,
-} from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
@@ -397,6 +393,11 @@ export interface ThreadRowContext {
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly canDragToGroup: boolean;
+  readonly reorderGroupMember: (
+    source: string,
+    target: string,
+    placement: "before" | "after",
+  ) => void;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
@@ -764,7 +765,6 @@ interface ThreadCardProps {
   readonly timeLabel: string;
   readonly context: CardContext;
   /** Set for a thread in a group: the row shows only what differs from its siblings. */
-  readonly outline?: ThreadGroupRow | undefined;
   /** The card's colors on its surface; the screen's when omitted. */
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
@@ -850,7 +850,6 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const pr = threadPrBadge(thread);
-  const outline = props.outline;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -861,9 +860,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
-      layout={
-        outline ? threadGroupRowLayout(outline.differences, context.rowLayout) : context.rowLayout
-      }
+      layout={context.rowLayout}
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
@@ -1349,13 +1346,14 @@ function ThreadListRowView(props: ThreadRowData) {
       joinGroup(destination.slice("group:".length));
       return;
     }
-    const groupTargetId = destination.slice("thread:".length);
+    const placement = destination.startsWith("after:") ? "after" : "before";
+    const groupTargetId = destination.replace(/^(?:(?:before|after):)?thread:/, "");
     const target = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
       .find((row) => `${row.environmentId}:${row.id}` === groupTargetId);
     if (!target?.group) return;
     if (target.group.id === thread.group?.id) {
-      void Actions.moveThread(thread, { groupTargetId });
+      context.reorderGroupMember(rowKey, groupTargetId, placement);
     } else {
       joinGroup(target.group.id);
     }
@@ -1744,7 +1742,6 @@ function ThreadListRowView(props: ThreadRowData) {
               context,
               tone,
               live,
-              outline,
             },
             theme,
             m,

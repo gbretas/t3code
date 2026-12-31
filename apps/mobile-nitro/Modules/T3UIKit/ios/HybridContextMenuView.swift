@@ -48,6 +48,20 @@ final class ContextMenuHostView: UIView, UIContextMenuInteractionDelegate {
   private lazy var drag = UIDragInteraction(delegate: self)
   private lazy var drop = UIDropInteraction(delegate: self)
   private lazy var highlight = CALayer()
+  private var insertionAfter: Bool?
+
+  private func clearDrop() {
+    highlight.removeFromSuperlayer()
+    guard insertionAfter != nil else { return }
+    insertionAfter = nil
+    UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+      self.subviews.first?.transform = .identity
+    }
+  }
+
+  private func insertAfter(_ session: any UIDropSession) -> Bool {
+    session.location(in: self).y >= bounds.midY
+  }
 
   var onMove: (any Callback<(String), Void>)? {
     didSet {
@@ -63,7 +77,7 @@ final class ContextMenuHostView: UIView, UIContextMenuInteractionDelegate {
   var moveDestination = "" {
     didSet {
       guard moveDestination != oldValue else { return }
-      highlight.removeFromSuperlayer()
+      clearDrop()
       if moveDestination.isEmpty {
         removeInteraction(drop)
       } else if oldValue.isEmpty {
@@ -149,10 +163,27 @@ extension ContextMenuHostView: UIDragInteractionDelegate, UIDropInteractionDeleg
     _ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession
   ) -> UIDropProposal {
     guard dropInteraction(interaction, canHandle: session) else {
-      highlight.removeFromSuperlayer()
+      clearDrop()
       return UIDropProposal(operation: .cancel)
     }
-    if highlight.superlayer == nil {
+    if moveDestination.hasPrefix("thread:") {
+      let after = insertAfter(session)
+      if insertionAfter != after {
+        insertionAfter = after
+        UISelectionFeedbackGenerator().selectionChanged()
+        let offset: CGFloat = UIAccessibility.isReduceMotionEnabled ? 0 : (after ? -9 : 9)
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+          self.subviews.first?.transform = CGAffineTransform(translationX: 0, y: offset)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlight.frame = CGRect(x: 18, y: after ? bounds.height - 4 : 1, width: max(0, bounds.width - 36), height: 3)
+        highlight.cornerRadius = 1.5
+        highlight.backgroundColor = tintColor.cgColor
+        layer.addSublayer(highlight)
+        CATransaction.commit()
+      }
+    } else if highlight.superlayer == nil {
       highlight.frame = bounds
       highlight.cornerRadius = 12
       highlight.backgroundColor = tintColor.withAlphaComponent(0.18).cgColor
@@ -162,18 +193,20 @@ extension ContextMenuHostView: UIDragInteractionDelegate, UIDropInteractionDeleg
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) {
-    highlight.removeFromSuperlayer()
+    clearDrop()
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
-    highlight.removeFromSuperlayer()
+    clearDrop()
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
     guard dropInteraction(interaction, canHandle: session),
       let move = session.items.first?.localObject as? Move
     else { return }
-    move.perform.callAndForget(moveDestination)
+    let prefix = moveDestination.hasPrefix("thread:") ? (insertAfter(session) ? "after:" : "before:") : ""
+    clearDrop()
+    move.perform.callAndForget(prefix + moveDestination)
   }
 }
 

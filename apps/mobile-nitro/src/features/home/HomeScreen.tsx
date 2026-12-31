@@ -21,6 +21,7 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
   type ThreadListProjectFolders,
+  type ThreadListRowItem,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -197,6 +198,12 @@ import {
   ThreadGroupHeader,
 } from "./ThreadListParts.tsx";
 import {
+  applyGroupOrders,
+  groupOrdersAtom,
+  loadGroupOrders,
+  moveGroupMember,
+} from "./threadGroupOrder.ts";
+import {
   rememberActiveThreadSearch,
   rememberThreadSearch,
   setActiveThreadSearch,
@@ -211,7 +218,32 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "others" | "working" | "snoozed" | "settled";
+
+function withOthersSection(rows: ThreadListRowItem<PendingTask>[], expanded: boolean) {
+  const grouped: ThreadListRowItem<PendingTask>[] = [];
+  const others: ThreadListThreadRow[] = [];
+  for (const row of rows) {
+    if (row.type !== "list-group" && row.type !== "list-thread" && row.type !== "list-pending")
+      break;
+    if (row.type === "list-thread" && !row.item.thread.group) others.push(row);
+    else grouped.push(row);
+  }
+  if (!others.length) return rows;
+  const rest = rows.slice(grouped.length + others.length);
+  const last = grouped.at(-1);
+  if (last?.type === "list-thread" && last.showTrailingDivider) {
+    grouped[grouped.length - 1] = { ...last, showTrailingDivider: false };
+  }
+  return [
+    ...grouped,
+    { type: "list-others" as const, key: "list-others", count: others.length, expanded },
+    ...(expanded
+      ? others.map((row, index) => ({ ...row, showTrailingDivider: index < others.length - 1 }))
+      : []),
+    ...rest,
+  ];
+}
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -1017,7 +1049,7 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
-  const layout = useMemo(
+  const baseLayout = useMemo(
     () =>
       buildThreadListItems({
         pendingOrder,
@@ -1067,6 +1099,21 @@ function ChatsContent() {
       unloadedSettledCount,
     ],
   );
+  useEffect(loadGroupOrders, []);
+  const groupOrders = useAtomValueWhileVisible(groupOrdersAtom, focused);
+  const layout = useMemo(
+    () => applyGroupOrders(baseLayout, groupOrders),
+    [baseLayout, groupOrders],
+  );
+  const currentLayout = useRef(layout);
+  useLayoutEffect(() => {
+    currentLayout.current = layout;
+  }, [layout]);
+  const reorderGroupMember = useCallback<ThreadRowContext["reorderGroupMember"]>(
+    (source, target, placement) =>
+      moveGroupMember(currentLayout.current, source, target, placement),
+    [],
+  );
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
     layout.listedSettledThreads,
@@ -1086,7 +1133,7 @@ function ChatsContent() {
     );
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
-  const items = useMemo(
+  const baseItems = useMemo(
     () =>
       buildThreadListRowItems({
         items: layout.items,
@@ -1117,6 +1164,14 @@ function ChatsContent() {
       m,
     ],
   );
+  const [othersExpanded, setOthersExpanded] = useState(true);
+  const items = useMemo(() => {
+    if (searchQuery || layout.projectFolders) return baseItems;
+    const hasGroups = layout.groupHeadings?.some(
+      ({ heading }) => heading.section === "pinned" || heading.section === "active",
+    );
+    return hasGroups ? withOthersSection(baseItems, othersExpanded) : baseItems;
+  }, [baseItems, layout, searchQuery, othersExpanded]);
   const jumpRows = useMemo(
     () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
     [items],
@@ -1322,6 +1377,7 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
+        reorderGroupMember,
         canDragToGroup: hasGroupTarget && threadGroupEnvironmentIds.has(environmentId),
         reorderSupported: pinned
           ? pinReorderEnvironmentIds.has(environmentId)
@@ -1353,6 +1409,7 @@ function ChatsContent() {
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       hasGroupTarget,
+      reorderGroupMember,
       threadGroupEnvironmentIds,
       pinReorderEnvironmentIds,
       activeReorderDisabled,
@@ -1373,6 +1430,10 @@ function ChatsContent() {
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
+    if (kind === "others") {
+      setOthersExpanded((expanded) => !expanded);
+      return;
+    }
     const key = SHELF_PREFERENCE[kind];
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
@@ -1628,11 +1689,13 @@ function ChatsContent() {
         });
       } else {
         const kind: ShelfKind =
-          entry.type === "list-working-shelf"
-            ? "working"
-            : entry.type === "list-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+          entry.type === "list-others"
+            ? "others"
+            : entry.type === "list-working-shelf"
+              ? "working"
+              : entry.type === "list-snoozed-shelf"
+                ? "snoozed"
+                : "settled";
         listRows.push({
           type: "shelf",
           key: entry.key,
@@ -1666,7 +1729,9 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && row.data.kind !== "others",
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
